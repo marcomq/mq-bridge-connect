@@ -64,10 +64,11 @@ impl MessageConsumer for ConnectConsumer {
             return Err(ConsumerError::EndOfStream);
         };
 
-        let messages = wire::decode(Bytes::from(blob)).map_err(ConsumerError::Permanent)?;
+        let mut messages = wire::decode(Bytes::from(blob)).map_err(ConsumerError::Permanent)?;
         if messages.is_empty() {
             return Ok(ReceivedBatch::empty());
         }
+        messages.iter_mut().for_each(wire::restore_id);
 
         let stream = Arc::clone(&self.stream);
         let commit: BatchCommitFunc = Box::new(move |dispositions| {

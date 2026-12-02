@@ -10,7 +10,7 @@ mod common;
 
 fn message(payload: &str) -> CanonicalMessage {
     let mut message = CanonicalMessage::from(payload.as_bytes().to_vec());
-    message.metadata.insert("origin".into(), "test".into());
+    message.set_metadata("origin", "test");
     message
 }
 
@@ -45,14 +45,8 @@ async fn a_mapping_rewrites_and_keeps_identity_and_metadata() {
     assert_eq!(payloads(&filtered), [Some("A".into()), Some("B".into())]);
     for (message, id) in filtered.iter().flatten().zip(ids) {
         assert_eq!(message.message_id, id);
-        assert_eq!(
-            message.metadata.get("origin").map(String::as_str),
-            Some("test")
-        );
-        assert_eq!(
-            message.metadata.get("mapped").map(String::as_str),
-            Some("yes")
-        );
+        assert_eq!(message.get_metadata("origin"), Some("test"));
+        assert_eq!(message.get_metadata("mapped"), Some("yes"));
     }
 }
 

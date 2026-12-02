@@ -230,3 +230,12 @@ jobs:
         # Serially: `redis_list` and `redis_streams` share a broker, and the
         # suite's checks assume nothing else is draining the transport.
         run: cargo test --locked --test conformance -- --nocapture --test-threads 1
+      # mq-bridge's delivery contract, acknowledgement checks only. Each check
+      # gets its own queue, so the tests need no serialising.
+      - name: Run the acknowledgement contract
+        working-directory: mq-bridge-connect
+        env:
+          MQ_BRIDGE_CONNECT_NATS: 127.0.0.1:4222
+          MQ_BRIDGE_CONNECT_REDIS: 127.0.0.1:6379
+          MQ_BRIDGE_CONNECT_AMQP: 127.0.0.1:5672
+        run: cargo test --locked --test contract -- --nocapture

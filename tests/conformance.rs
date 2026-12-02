@@ -49,7 +49,7 @@ use mq_bridge::{CanonicalMessage, SentBatch};
 use serde_json::{json, Value};
 
 mod common;
-use common::factory;
+use common::{address, create_stream, declare_queue, factory};
 
 const FULL_SUITE: &[&str] = &[
     "round_trip",
@@ -231,27 +231,6 @@ fn run_id() -> u128 {
         .as_millis()
 }
 
-/// Creates the JetStream stream the shared config cannot ask for: `stream` and
-/// `create_stream` are input-only fields, so they go through the `yaml` form,
-/// which is direction-specific. Benthos connects lazily, so this has to read
-/// before the stream exists.
-async fn create_stream(address: &str, stream: &str, subject: &str) {
-    let yaml = format!(
-        "input:\n  nats_jetstream:\n    urls: [ \"nats://{address}\" ]\n    \
-         stream: {stream}\n    subject: {subject}\n    create_stream: true\n"
-    );
-    let mut consumer = factory()
-        .create_consumer("conformance-bootstrap", &json!({ "yaml": yaml }))
-        .await
-        .unwrap_or_else(|error| panic!("could not open {stream}: {error:#}"));
-    consumer.set_exit_on_empty(true);
-    let _ = tokio::time::timeout(Duration::from_secs(10), consumer.receive_batch(1)).await;
-    consumer
-        .close()
-        .await
-        .unwrap_or_else(|error| panic!("could not close the bootstrap consumer: {error:#}"));
-}
-
 /// A nacked message comes back.
 ///
 /// The shared suite turns both redelivery checks on together, and these three
@@ -348,47 +327,6 @@ async fn subscribe_first(config: &Value) {
         .close()
         .await
         .unwrap_or_else(|error| panic!("could not close the bootstrap consumer: {error:#}"));
-}
-
-/// Declares the queue before anything publishes to it. Benthos connects lazily,
-/// and the default exchange drops a message with no matching queue without
-/// erroring, so a first consumer has to have run to completion.
-async fn declare_queue(address: &str, queue: &str) {
-    let mut consumer = factory()
-        .create_consumer(
-            "conformance-bootstrap",
-            &json!({
-                "connector": "amqp_0_9",
-                "urls": [format!("amqp://guest:guest@{address}/")],
-                "queue": queue,
-                "queue_declare": { "enabled": true, "durable": true },
-            }),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("could not declare {queue}: {error:#}"));
-    consumer.set_exit_on_empty(true);
-    let _ = tokio::time::timeout(Duration::from_secs(10), consumer.receive_batch(1)).await;
-    consumer
-        .close()
-        .await
-        .unwrap_or_else(|error| panic!("could not close the bootstrap consumer: {error:#}"));
-}
-
-/// `None` means the broker is absent and the test should report a skip.
-fn address(variable: &str) -> Option<String> {
-    match std::env::var(variable) {
-        Ok(address) => Some(address),
-        Err(_) => {
-            // A silent skip would let a green run stand in for a gate that never ran.
-            assert!(
-                std::env::var_os("CI").is_none(),
-                "{variable} must be set in CI: this suite is the acceptance gate, and a \
-                 skip would make a missing broker look like a pass"
-            );
-            eprintln!("skipped: set {variable}=host:port to run this connector");
-            None
-        }
-    }
 }
 
 /// Fails if the suite ran a different set of checks than the transport claims,

@@ -36,11 +36,12 @@ impl MessagePublisher for ConnectPublisher {
     /// successful return means delivered, not merely queued.
     async fn send_batch(
         &self,
-        messages: Vec<CanonicalMessage>,
+        mut messages: Vec<CanonicalMessage>,
     ) -> Result<SentBatch, PublisherError> {
         if messages.is_empty() {
             return Ok(SentBatch::Ack);
         }
+        messages.iter_mut().for_each(wire::stamp_id);
         let responses = self
             .stream
             .publish(wire::encode(&messages))

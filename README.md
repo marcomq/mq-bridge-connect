@@ -515,6 +515,14 @@ and the comparison against native pipelines and mq-bridge's own endpoints:
   batches are written concurrently and have no order between them. Set
   `max_in_flight: 1` for a source whose order matters — at the cost of the
   pipelining that overlaps mq-bridge's work with the source's.
+* **`message_id` travels as metadata.** A connect output writes each message's
+  id as `mq_bridge.message_id` (32 hex digits, the header mq-bridge's own NATS
+  endpoint uses), and a connect input takes it back, so the id survives the
+  broker and every redelivery and `deduplication` recognises a redelivered
+  message. It crosses only where the connector carries metadata: an output with
+  an include filter (`nats`, `nats_jetstream`) needs `mq_bridge.` in it, and
+  `amqp_1`, `beanstalkd` and MQTT 3.1.1 drop it. Without the key, a message gets
+  a fresh id on every delivery.
 * **Replies.** An output whose config names `sync_response` answers each
   request with what reaches it, e.g. after an `http` processor. Every request
   then carries an `mqb_reply_index` metadata key, which other outputs of the
