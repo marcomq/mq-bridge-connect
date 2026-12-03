@@ -139,6 +139,8 @@ ports = { REST = 6333 }
 image = "questdb/questdb:8.0.0"
 port = 9000
 env = { JAVA_OPTS = "-Xms512m -Xmx512m" }
+# Docker Desktop accepts the port before QuestDB listens; until then HTTP gets an empty reply (EOF).
+ready_log = "server-main enjoy"
 ready_timeout = 180
 
 # `capture` is used for its side effect: rangefeeds on, and the table.

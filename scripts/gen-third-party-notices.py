@@ -88,6 +88,9 @@ def classify(text):
         if "Eclipse Distribution License" in head:
             return "EPL-2.0 OR EDL-1.0"
         return "EPL-2.0"
+    # Boost's grant shares MIT's opening phrase, so it must be matched first.
+    if "Boost Software License" in head:
+        return "BSL-1.0"
     if "Permission is hereby granted, free of charge" in head:
         return "MIT"
     if "Redistribution and use in source and binary forms" in head:

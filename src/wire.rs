@@ -10,12 +10,31 @@
 //!     u32 key_len, key, u32 value_len, value   (x meta_count)
 //! ```
 
-use std::collections::HashMap;
 use std::ops::Range;
 
 use anyhow::{bail, Result};
 use bytes::Bytes;
 use mq_bridge::CanonicalMessage;
+
+/// The metadata key that carries `message_id` through a broker, as 32 hex
+/// digits. The same header mq-bridge's own NATS endpoint writes and reads.
+pub(crate) const MESSAGE_ID_KEY: &str = "mq_bridge.message_id";
+
+/// Writes `message_id` into the metadata a connector sends on.
+pub(crate) fn stamp_id(message: &mut CanonicalMessage) {
+    message.set_metadata(MESSAGE_ID_KEY, format!("{:032x}", message.message_id));
+}
+
+/// Takes `message_id` back from the metadata, so a message keeps its id across
+/// the broker and on every redelivery. Without the key the fresh id stays.
+pub(crate) fn restore_id(message: &mut CanonicalMessage) {
+    let id = message
+        .get_metadata(MESSAGE_ID_KEY)
+        .and_then(|id| u128::from_str_radix(id, 16).ok());
+    if let Some(id) = id {
+        message.set_id(id);
+    }
+}
 
 pub(crate) fn encode(messages: &[CanonicalMessage]) -> Vec<u8> {
     // Every length is O(1) to read, so the exact size is cheaper to compute than
@@ -25,8 +44,7 @@ pub(crate) fn encode(messages: &[CanonicalMessage]) -> Vec<u8> {
         .map(|message| {
             8 + message.payload.len()
                 + message
-                    .metadata
-                    .iter()
+                    .metadata_iter()
                     .map(|(key, value)| 8 + key.len() + value.len())
                     .sum::<usize>()
         })
@@ -35,8 +53,8 @@ pub(crate) fn encode(messages: &[CanonicalMessage]) -> Vec<u8> {
     blob.extend_from_slice(&(messages.len() as u32).to_le_bytes());
     for message in messages {
         push_bytes(&mut blob, &message.payload);
-        blob.extend_from_slice(&(message.metadata.len() as u32).to_le_bytes());
-        for (key, value) in &message.metadata {
+        blob.extend_from_slice(&(message.metadata_len() as u32).to_le_bytes());
+        for (key, value) in message.metadata_iter() {
             push_bytes(&mut blob, key.as_bytes());
             push_bytes(&mut blob, value.as_bytes());
         }
@@ -61,13 +79,11 @@ pub(crate) fn decode(blob: Bytes) -> Result<Vec<CanonicalMessage>> {
     for _ in 0..count {
         let payload = reader.range()?;
         let meta_count = reader.u32()?;
-        let mut metadata = HashMap::with_capacity(meta_count as usize);
-        for _ in 0..meta_count {
-            let key = reader.string()?;
-            metadata.insert(key, reader.string()?);
-        }
         let mut message = CanonicalMessage::new_bytes(blob.slice(payload), None);
-        message.metadata = metadata;
+        message.reserve_metadata(meta_count as usize);
+        for _ in 0..meta_count {
+            message.set_metadata(reader.string()?, reader.string()?);
+        }
         messages.push(message);
     }
     if reader.offset != blob.len() {
@@ -163,10 +179,7 @@ mod tests {
 
     fn message(payload: &str, metadata: &[(&str, &str)]) -> CanonicalMessage {
         let mut message = CanonicalMessage::from(payload.as_bytes().to_vec());
-        message.metadata = metadata
-            .iter()
-            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
-            .collect();
+        message.extend_metadata(metadata.iter().copied());
         message
     }
 
@@ -180,10 +193,7 @@ mod tests {
         let decoded = decode_responses(Bytes::from(blob)).unwrap();
         assert_eq!(decoded.len(), 2);
         assert_eq!((decoded[0].0, &decoded[0].1.payload[..]), (2, &b"C"[..]));
-        assert_eq!(
-            decoded[0].1.metadata.get("k").map(String::as_str),
-            Some("v")
-        );
+        assert_eq!(decoded[0].1.get_metadata("k"), Some("v"));
         assert_eq!((decoded[1].0, &decoded[1].1.payload[..]), (0, &b"A"[..]));
         assert!(decode_responses(Bytes::new()).unwrap().is_empty());
     }
@@ -224,6 +234,31 @@ mod tests {
     }
 
     #[test]
+    fn the_message_id_survives_the_boundary_and_a_redelivery() {
+        let mut sent = message("payload", &[]);
+        sent.set_id(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
+        stamp_id(&mut sent);
+        let blob = Bytes::from(encode(std::slice::from_ref(&sent)));
+
+        for _ in 0..2 {
+            let mut received = decode(blob.clone()).unwrap().remove(0);
+            assert_ne!(received.message_id, sent.message_id);
+            restore_id(&mut received);
+            assert_eq!(received.message_id, sent.message_id);
+        }
+    }
+
+    #[test]
+    fn a_missing_or_foreign_id_keeps_the_fresh_one() {
+        for metadata in [&[][..], &[(MESSAGE_ID_KEY, "not-hex")][..]] {
+            let mut received = message("payload", metadata);
+            let fresh = received.message_id;
+            restore_id(&mut received);
+            assert_eq!(received.message_id, fresh);
+        }
+    }
+
+    #[test]
     fn round_trips_payloads_and_metadata() {
         let sent = vec![
             message("first", &[("source", "test"), ("kafka_key", "k1")]),
@@ -233,11 +268,8 @@ mod tests {
 
         assert_eq!(received.len(), 2);
         assert_eq!(received[0].payload.as_ref(), b"first");
-        assert_eq!(
-            received[0].metadata.get("kafka_key").map(String::as_str),
-            Some("k1")
-        );
-        assert!(received[1].metadata.is_empty());
+        assert_eq!(received[0].get_metadata("kafka_key"), Some("k1"));
+        assert!(received[1].metadata_is_empty());
     }
 
     /// Payloads are slices of the batch buffer, not copies of it. A regression

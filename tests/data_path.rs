@@ -60,7 +60,10 @@ async fn drain(
         received.extend(batch.messages.iter().map(|message| {
             (
                 message.get_payload_str().to_string(),
-                message.metadata.clone(),
+                message
+                    .metadata_iter()
+                    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                    .collect(),
             )
         }));
         (batch.commit)(vec![MessageDisposition::Ack; count])
@@ -87,9 +90,7 @@ async fn messages_cross_the_boundary_in_both_directions() {
     let sent: Vec<CanonicalMessage> = (0..8)
         .map(|index| {
             let mut message = CanonicalMessage::from(format!("payload-{index}"));
-            message
-                .metadata
-                .insert("origin".to_owned(), "mq-bridge".to_owned());
+            message.set_metadata("origin", "mq-bridge");
             message
         })
         .collect();
