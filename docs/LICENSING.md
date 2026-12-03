@@ -40,8 +40,8 @@ package closure the compiler actually compiles and reads every file in it. It
 fails on an RCL header anywhere, and on any Redpanda Connect file that does not
 carry the Apache-2.0 header — so a third licence, or no header at all, fails
 too. It runs in CI, so an upstream release that taints a package we link is
-caught at the next push rather than after shipping. At connect v4.115.1 it
-reads 21,687 linked files and passes.
+caught at the next push rather than after shipping. At connect v4.120.0 it
+reads 22,567 linked files (darwin) and passes.
 
 The second rule is why `confluent` is not linked. Its Schema Registry code
 imports `internal/impl/protobuf/common`, where four compiled files carry a

@@ -42,6 +42,9 @@ async fn nats_jetstream_keeps_the_acknowledgement_contract() {
         "connector": "nats_jetstream",
         "urls": [format!("nats://{address}")],
         "subject": "mqb.contract.$ID",
+        // Without a durable name each reconnect gets a fresh ephemeral consumer
+        // that replays the stream, acked messages included.
+        "input": { "durable": "mqb_contract_$ID" },
         // The output sends no metadata until its include filter names some.
         "output": { "metadata": { "include_prefixes": ["mq_bridge."] } },
     });
