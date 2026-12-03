@@ -71,19 +71,16 @@ trips (`tests/endpoints/run.py`): all 69 broker-free cases and 27 of 28 broker c
 
 Not run locally: `go vet ./...`, `go test -race ./...`.
 
-### 2d. Endpoint case `questdb` fails since the bump — regression in `go-questdb-client` v4.3.1
-Reproducible (3 of 3): `output exited 1`, `stream_publish_responses: Get
-"http://localhost:<port>/settings": EOF`. The last green CI run on main (1e4c8d2, old deps, Ubuntu)
-passed it. Confirmed on 2026-12-03 (same mqb 1.6.0, same QuestDB 8.0.0 image):
-- release v0.2.2 plugin (connect v4.115.1, client v4.1.0): PASS;
-- current tree, only the client forced back via `replace … => …/v4 v4.1.0`: PASS (connect v4.120.0
-  compiles against it; `go get …@v4.1.0` would instead downgrade connect to v4.116.1);
-- current tree with client v4.3.1: FAIL.
-
-Not the cause: v4.3.1's private keep-alive transport for `connect_timeout`. Connect passes its own
-transport (`qdb.WithHttpTransport`) and never sets `connect_timeout`, so that path is skipped.
-`detectProtocolVersion` (the `/settings` GET) is unchanged; candidates are the reworked
-`newStandaloneLineSender` / pool path (`sanitizeHttpConf`) in v4.3.0. No upstream issue found yet.
+### 2d. Endpoint case `questdb` failed with `/settings: EOF` — test race, fixed
+`stream_publish_responses: Get "http://localhost:<port>/settings": EOF` was a readiness race in
+`tests/endpoints/run.py`, not a dependency regression. The broker check only opened a TCP
+connection; Docker Desktop's port proxy accepts that at once, while QuestDB 8.0.0 answers HTTP
+with an empty reply (curl rc 52, Go `EOF`) for ~2.3 s. The first `/settings` GET then failed and
+the `copy` route stopped ("a drain does not wait for an endpoint to become available").
+Fix: `ready_log = "server-main enjoy"` for the questdb broker in `cases.toml`; 3 of 3 PASS with
+go-questdb-client v4.3.1 on 2026-12-03. Without it, a build forced back to client v4.1.0 failed the
+same way, so v4.1.0 → v4.3.1 is not the cause (earlier v4.1.0 passes were timing luck).
+Upstream Connect uses v4.3.1 since #5107 and its own QuestDB 8.0.0 integration test is green.
 
 ### 2a. `nats_jetstream` without `durable` replays acked messages after a reconnect — test fixed, docs open
 With no `durable`, every connect creates a fresh ephemeral consumer with `deliver: all`,
